@@ -1,0 +1,94 @@
+name: Chocolatey packages
+
+on:
+  push:
+    branches:
+      - master
+  schedule:
+    - cron: '5 */12 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: chocolatey-packages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Scheduled workflows run on the default branch; Azure schedules target master.
+    if: github.event_name != 'schedule' || github.ref == 'refs/heads/master'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Init
+        run: |
+          git config --global user.email "AeroXuk@users.noreply.github.com"
+          git config --global user.name "AeroXuk"
+          git config --global core.safecrlf false
+
+      - name: Install
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          au_version: ${{ vars.AU_VERSION }}
+        run: |
+          Get-CimInstance win32_operatingsystem -Property Caption, OSArchitecture, Version | fl Caption, OSArchitecture, Version
+          $PSVersionTable
+          git --version
+          choco --version
+          git clone -q https://github.com/majkinetor/au.git $Env:TEMP/au
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to clone AU' }
+          . "$Env:TEMP/au/scripts/Install-AU.ps1" $Env:au_version
+          "Build info"
+          '  {0,-20} {1}' -f 'SCHEDULED BUILD:', ($Env:EVENT_NAME -eq 'schedule')
+          '  {0,-20} {1}' -f 'FORCED BUILD:'   , ($Env:EVENT_NAME -eq 'workflow_dispatch')
+
+      - name: Build
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          WORKFLOW_NAME: ${{ github.workflow }}
+          au_Push: ${{ vars.AU_PUSH }}
+          au_test_groups: ${{ vars.AU_TEST_GROUPS }}
+          gist_id: ${{ vars.GIST_ID }}
+          gist_id_test: ${{ vars.GIST_ID_TEST }}
+          github_user_repo: ${{ vars.GH_USER_REPO }}
+          api_key: ${{ secrets.CHOCO_API_KEY }}
+          github_api_key: ${{ secrets.GH_API_KEY }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          if ($Env:WORKFLOW_NAME -like '*test*') { ./test_all.ps1 "random $Env:au_test_groups"; return }
+          if (($Env:EVENT_NAME -ne 'schedule') -and ($Env:EVENT_NAME -ne 'workflow_dispatch')) {
+              switch -regex ($Env:COMMIT_MESSAGE)
+              {
+                  '\[AU (.+?)\]' { $forced = $Matches[1] }
+                  '\[PUSH (.+?)\]' {
+                      $packages = $Matches[1] -split ' '
+                      Write-Host "PUSHING PACKAGES: $packages"
+                      foreach ($package in $packages) {
+                          Write-Host ("{0}`n{1}`n" -f ('-'*60), "PACKAGE: $package")
+                          $package_dir = ls -recurse | ? { $_.Name -eq "$package.nuspec" } | select -First 1 | % Directory
+                          if (!$package_dir) { Write-Warning "Can't find package '$package'"; continue }
+                          pushd $package_dir; choco pack; Push-Package; popd
+                      }
+                      return
+                  }
+              }
+          }
+          ./update_all.ps1 -ForcedPackages $forced
+          7z a au_temp.zip $Env:TEMP\chocolatey\au\*
+
+      - name: Publish artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: chocolatey-packages
+          path: |
+            update_info.xml
+            Update-AUPackages.md
+            au_temp.zip
+          if-no-files-found: warn

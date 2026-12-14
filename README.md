@@ -36,6 +36,18 @@ For setting up your own automatic package repository, please see [Automatic Pack
 * PowerShell v5+.
 * The [AU module](https://chocolatey.org/packages/au).
 
+#### GitHub Actions
+
+The workflow runs on pushes to `master`, manually, and at 00:05 and 12:05 UTC when `master` is the default branch. Configure these repository variables:
+
+* `AU_VERSION`: AU version or branch (empty selects the latest release).
+* `AU_PUSH`: `true` to publish updated packages to Chocolatey.
+* `GH_USER_REPO`: GitHub repository in `owner/repo` format.
+* `GIST_ID` and `GIST_ID_TEST`: report gist IDs.
+* `AU_TEST_GROUPS`: number of groups for a workflow named with `test`.
+
+Set the repository secrets `CHOCO_API_KEY` and `GH_API_KEY`; the latter must be able to update the repository and report gists. Disable the Azure pipeline before enabling this workflow to avoid duplicate updates or publications.
+
 For daily operations check out the AU packages [template README](https://github.com/majkinetor/au-packages-template/blob/master/README.md).
 
 ### Getting started
